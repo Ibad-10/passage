@@ -2,9 +2,10 @@ import Link from 'next/link'
 import { Rise } from '@/components/passage/rise'
 import { CaseTimeline } from '@/components/passage/case-timeline'
 import { STATE_LABEL } from '@/components/passage/labels'
+import { CLIENT_ROLES } from '@/domain/types'
 import { getCaseForUser } from '@/server/queries'
-import { PARTY_LABEL, countryName, fmtTime, shortId } from '../../format'
-import { timelineFor } from '../../steps'
+import { GOODS_LABEL, PARTY_LABEL, countryName, fmtTime, questionText, shortId } from '../../format'
+import { noFlagsText, timelineFor } from '../../steps'
 import { DeskWorkspace } from './workspace'
 
 export default async function DeskCasePage({ params }: { params: Promise<{ id: string }> }) {
@@ -55,7 +56,7 @@ export default async function DeskCasePage({ params }: { params: Promise<{ id: s
           {c.title || 'Shipment'} → {countryName(c.destination)}
         </h1>
         <p className="mt-2 mb-0 text-muted-foreground">
-          {STATE_LABEL[c.state]} · End use: {c.end_use ?? '—'} ·{' '}
+          {STATE_LABEL[c.state]} · Moving: {c.goods_kind ? GOODS_LABEL[c.goods_kind] : '—'} · End use: {c.end_use ?? '—'} ·{' '}
           <Link href={`/cases/${c.id}`}>Client view</Link>
         </p>
       </Rise>
@@ -65,6 +66,13 @@ export default async function DeskCasePage({ params }: { params: Promise<{ id: s
         state={c.state}
         viewer={v.viewer}
         flagged={flagged}
+        noFlagsText={noFlagsText(v.viewer.canSeeSanctions, v.screening.length)}
+        questions={v.questions.map((q) => ({
+          id: q.id,
+          text: questionText(q.text),
+          answer: q.answer,
+          fromClient: !CLIENT_ROLES.includes(q.to_role),
+        }))}
         ai={c.ai_result}
         aiStatus={c.ai_status}
         classification={v.classification ? { listEntries: v.classification.list_entries, reasoning: v.classification.reasoning, signed: !!v.classification.signed_by } : null}

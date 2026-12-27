@@ -3,6 +3,7 @@ import { useRouter } from 'next/navigation'
 import { useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { shipmentFee } from '@/components/passage/labels'
 import { QuoteCard } from '@/components/passage/quote-card'
 import { answerQuestion } from '@/server/cases'
 import { approveQuote, askAboutQuote } from '@/server/quotes'
@@ -65,6 +66,7 @@ export function QuoteSection(p: {
   return (
     <QuoteCard
       quote={{ amount: main.amount, status: 'shown' }}
+      priceExtra={main.item === 'general_setup' ? shipmentFee(p.quotes) : undefined}
       eyebrow={`${p.caseRef} · Route ${p.route ?? ''} · Signed by compliance officer`}
       title={copy.title}
       summary={copy.summary(p.title)}
@@ -85,13 +87,8 @@ export function QuoteSection(p: {
       afterApproval={`We've sent the end-user certificate request to ${p.buyer}.`}
       backHref={p.caseHref}
       onApprove={async () => {
-        for (const q of p.quotes) {
-          const r = await approveQuote(q.id)
-          if ('error' in r) {
-            toast.error(r.error)
-            throw new Error(r.error)
-          }
-        }
+        const r = await approveQuote(main.id) // decides both route B quotes together
+        if ('error' in r) throw new Error(r.error)
         router.refresh()
       }}
       onAsk={async (text) => {

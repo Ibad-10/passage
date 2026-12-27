@@ -18,6 +18,14 @@ export const PARTY_LABEL: Record<string, string> = {
   forwarder: 'Forwarder', agent: 'Agent', bank: 'Bank',
 }
 
+// Same options as the new shipment wizard.
+export const GOODS_LABEL: Record<string, string> = {
+  goods: 'Physical goods', software: 'Software or firmware', technology: 'Design files or technical data', goods_software: 'Goods + software',
+}
+
+// askAboutQuote stores the quote id in the text; people do not need to read it.
+export const questionText = (t: string) => t.replace(/^About quote [0-9a-f-]{36}: /i, 'About the quote: ')
+
 export const AUDIT_LABEL: Record<string, string> = {
   create_case: 'Case created', view_case: 'Case viewed', submit: 'Case submitted', screen: 'Screening run',
   upload: 'File uploaded', answer: 'Client answered', propose_clear: 'Analyst proposed clear',

@@ -141,6 +141,11 @@ export class FakeDb {
         const b = this.files.get(path)
         return b ? { data: new Blob([new Uint8Array(b)]), error: null } : { data: null, error: { message: 'not found' } }
       },
+      createSignedUploadUrl: async (path: string) => ({ data: { path, signedUrl: `https://storage.test/${path}`, token: 't' }, error: null }),
+      remove: async (paths: string[]) => {
+        paths.forEach((p) => this.files.delete(p))
+        return { data: [], error: null }
+      },
     }),
   }
   rows(table: string) {

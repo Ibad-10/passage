@@ -39,6 +39,10 @@ export function quoteFor(item: QuoteItem, plan: Plan, cfg: PricingConfig = prici
 type RouteQuote = { item: QuoteItem; amountPence: number; label: string }
 const ROUTE_ITEMS: Partial<Record<Route, QuoteItem[]>> = { B: ['general_setup', 'general_shipment'], C: ['individual'] }
 
+// Quotes decided together with this one: both route B items, otherwise just the item itself.
+export const quoteGroup = (item: QuoteItem): QuoteItem[] =>
+  Object.values(ROUTE_ITEMS).find((items) => items.includes(item)) ?? [item]
+
 export function quotesForRoute(route: Route, plan: Plan, opts: { both?: boolean } = {}): RouteQuote[] {
   if (route === 'A' || route === 'D') return []
   const items = opts.both ? [...ROUTE_ITEMS.B!, ...ROUTE_ITEMS.C!] : ROUTE_ITEMS[route]!

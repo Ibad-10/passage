@@ -3,10 +3,10 @@ import { ActionChip, StatusChip } from '@/components/passage/chips'
 import { CaseTimeline } from '@/components/passage/case-timeline'
 import { SidePanel } from '@/components/passage/side-panel'
 import { Rise } from '@/components/passage/rise'
-import { ACTION_MEANING, SENSITIVITY_LABEL, STATE_LABEL, gbp, isActionable } from '@/components/passage/labels'
+import { ACTION_MEANING, SENSITIVITY_LABEL, STATE_LABEL, gbp, isActionable, shipmentFee } from '@/components/passage/labels'
 import { Button } from '@/components/ui/button'
 import { getCaseForUser } from '@/server/queries'
-import { AUDIT_LABEL, PARTY_LABEL, auditText, countryName, fmtDate, fmtTime, shortId } from '../../format'
+import { AUDIT_LABEL, PARTY_LABEL, auditText, countryName, fmtDate, fmtTime, questionText, shortId } from '../../format'
 import { timelineFor, verdictStatus } from '../../steps'
 import { AnswerForm, QuoteSection } from './client'
 
@@ -19,7 +19,9 @@ export default async function CasePage({ params }: { params: Promise<{ id: strin
   const destRow = v.screening.find((r) => !r.party_id)
   const openQ = v.questions.find((q) => q.status === 'open' && ['client_admin', 'client_member', 'client_approver'].includes(q.to_role))
   const shownQuotes = v.quotes.filter((q) => q.status === 'shown')
-  const approved = v.quotes.find((q) => q.status === 'approved')
+  const approvedQuotes = v.quotes.filter((q) => q.status === 'approved')
+  const approved = approvedQuotes.find((q) => q.item !== 'general_shipment') ?? approvedQuotes[0]
+  const replies = v.questions.filter((q) => q.to_role === 'analyst' && q.answer != null)
   const flagged = v.screening.some((r) => r.result !== 'clear' && !r.decision)
 
   const nextText =
@@ -83,9 +85,21 @@ export default async function CasePage({ params }: { params: Promise<{ id: strin
           )}
           {approved && (
             <div className="rounded-lg border border-good-border bg-good-bg px-5 py-4">
-              <strong>Approved.</strong> Price locked at {gbp(approved.amount)}. Next action for you:{' '}
+              <strong>Approved.</strong> Price locked at {gbp(approved.amount)}{approved.item === 'general_setup' && shipmentFee(approvedQuotes)}. Next action for you:{' '}
               <span className="font-mono">{v.clientAction}</span>.
             </div>
+          )}
+
+          {v.viewer.isClient && replies.length > 0 && (
+            <section className="rounded-lg border border-border bg-surface px-6 py-5">
+              <h2 className="m-0 mb-3 font-mono text-[11px] font-medium tracking-[0.14em] text-muted-foreground">REPLIES FROM THE DESK</h2>
+              {replies.map((q) => (
+                <div key={q.id} className="mb-3 last:mb-0">
+                  <p className="m-0 text-muted-foreground">{questionText(q.text)}</p>
+                  <p className="m-0 whitespace-pre-wrap">{q.answer}</p>
+                </div>
+              ))}
+            </section>
           )}
 
           <section className="rounded-lg border border-border bg-surface">

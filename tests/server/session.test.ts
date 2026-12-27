@@ -16,7 +16,7 @@ const auth = vi.fn(async () => ({ userId: h.clerkUserId }))
 const currentUser = vi.fn(async () => (h.clerkUserId ? { id: h.clerkUserId, emailAddresses: h.emails } : null))
 vi.mock('@clerk/nextjs/server', () => ({ auth, currentUser }))
 
-const { getCurrentUser, actAsAllowed } = await import('@/server/session')
+const { getCurrentUser, hasClerkSession, actAsAllowed } = await import('@/server/session')
 const { signDevSession, verifyDevSession, tokenMatches, DEV_SESSION_TTL_MS } = await import('@/server/devSession')
 
 const TOKEN = 'a-very-long-dev-access-token-0123456789'
@@ -130,8 +130,15 @@ describe('getCurrentUser', () => {
     h.clerkUserId = 'clerk_attacker' // a second Clerk account with the same email cannot take it over
     expect(await getCurrentUser()).toBeNull()
   })
+  it('signed in with Clerk but not in users -> null, told apart from signed out', async () => {
+    h.clerkUserId = 'clerk_stranger'
+    h.emails = [verified('stranger@example.com')]
+    expect(await getCurrentUser()).toBeNull()
+    expect(await hasClerkSession()).toBe(true)
+  })
   it('signed out and no cookies -> null', async () => {
     expect(await getCurrentUser()).toBeNull()
+    expect(await hasClerkSession()).toBe(false)
   })
 })
 

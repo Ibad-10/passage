@@ -108,6 +108,9 @@ export function verdictFor(
   if (top >= cfg.matchThreshold) {
     return { verdict: 'possible', reasons: [`Name similar to a listed party (score ${top.toFixed(2)})`] }
   }
+  if (cfg.prohibitedDestinations.includes(country)) {
+    return { verdict: 'red_flag', reasons: [`${party.type} in prohibited country ${country}`] }
+  }
   if (INTERMEDIARY_TYPES.includes(party.type) && cfg.redFlagCountries.includes(country)) {
     return { verdict: 'red_flag', reasons: [`${party.type} in red-flag country ${country}`] }
   }

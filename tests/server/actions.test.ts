@@ -19,7 +19,7 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/providers/ai', async (orig) => ({ ...(await orig<object>()), getAiProvider: () => h.ai }))
 
-const { createCase, addFiles, answerQuestion, screenCase, claimCase } = await import('@/server/cases')
+const { createCase, prepareUploads, addFiles, answerQuestion, screenCase, claimCase } = await import('@/server/cases')
 const { proposeClearMatch, decideMatch, askClient, runAiFirstPass, saveClassification, signRoute } = await import('@/server/desk')
 const { approveQuote, declineQuote, askAboutQuote } = await import('@/server/quotes')
 const { getCaseForUser, listCasesForUser, deskQueue } = await import('@/server/queries')
@@ -68,12 +68,13 @@ function seed(state: string, extra: Record<string, Record<string, unknown>[]> = 
     ],
     ...extra,
   })
-  h.db.rpcs.decide_quote = (a, d) => {
-    const q = d.rows('quotes').find((x) => x.id === a.p_quote_id && x.status === 'shown')
-    if (!q) return { message: 'quote is no longer open' }
-    const c = d.rows('cases').find((x) => x.id === q.case_id && x.state === a.p_from)
+  h.db.rpcs.decide_quotes = (a, d) => {
+    const ids = a.p_quote_ids as string[]
+    const qs = d.rows('quotes').filter((x) => ids.includes(x.id as string) && x.case_id === a.p_case_id && x.status === 'shown')
+    if (!qs.length || qs.length !== ids.length) return { message: 'quote is no longer open' }
+    const c = d.rows('cases').find((x) => x.id === a.p_case_id && x.state === a.p_from)
     if (!c) return { message: 'case is no longer awaiting this quote' }
-    Object.assign(q, { status: a.p_status, approved_by: a.p_status === 'approved' ? a.p_user_id : null })
+    qs.forEach((q) => Object.assign(q, { status: a.p_status, approved_by: a.p_status === 'approved' ? a.p_user_id : null }))
     c.state = a.p_to
     return null
   }
@@ -169,6 +170,51 @@ describe('createCase', () => {
       ['order', 'unclassified'],
     ])
     expect(await listCasesForUser()).toMatchObject([{ title: '200 × SkyEye flight controller', buyerName: 'Kalyna Agro Systems TOV' }])
+  })
+  it('stores registration numbers against the right party, and the goods kind', async () => {
+    as(U.member)
+    const f = intakeForm()
+    f.set('goods_kind', 'technology')
+    for (const n of ['', '12345678', '']) f.append('party_reg_no', n)
+    expect(await createCase(f)).toMatchObject({ missing: [] })
+    expect(h.db.rows('parties').slice(-3).map((p) => p.identifiers)).toEqual([{}, { reg_no: '12345678' }, {}])
+    expect(h.db.rows('cases')[0].goods_kind).toBe('technology')
+  })
+  it('a name in an unreadable script goes to review instead of blocking screening', async () => {
+    as(U.member)
+    expect(await createCase(intakeForm({ consignee: '华为技术有限公司' }))).toMatchObject({ state: 'SanctionsReview' })
+    expect(h.db.rows('screening_results').map((r) => r.result)).toEqual(['clear', 'clear', 'possible', 'clear'])
+  })
+  it('OpenSanctions without a key never screens against the fictional list', async () => {
+    vi.stubEnv('SCREENING_PROVIDER', 'opensanctions')
+    vi.stubEnv('OPENSANCTIONS_API_KEY', '')
+    as(U.member)
+    expect(await createCase(intakeForm())).toMatchObject({ state: 'SanctionsCheck', warning: expect.stringContaining('manual screening') })
+    expect(h.db.rows('screening_results')).toHaveLength(0)
+  })
+  it('takes files the browser put in the bucket, only from the caller, and checks the real bytes', async () => {
+    as(U.member)
+    expect(await prepareUploads([{ name: 's.txt', size: 1, sensitivity: 'secret' }])).toEqual({ errors: ['SECRET uploads are not accepted'] })
+    const files = [['spec.pdf', 'spec'], ['order.pdf', 'order']]
+    const res = await prepareUploads(files.map(([name]) => ({ name, size: 2 * 1024 * 1024, sensitivity: 'unclassified' })))
+    if ('errors' in res) throw new Error(res.errors.join())
+    const form = () => {
+      const f = intakeForm({ files: [] })
+      files.forEach(([name, type], i) => {
+        f.append('file', res.uploads[i].path)
+        f.append('file_name', name)
+        f.append('file_type', type)
+        f.append('file_sensitivity', 'unclassified')
+      })
+      return f
+    }
+    res.uploads.forEach((u, i) => h.db.files.set(u.path, Buffer.alloc(2 * 1024 * 1024, i + 1)))
+    as(U.admin)
+    expect(await createCase(form())).toEqual({ errors: [expect.stringContaining('did not arrive')] })
+    as(U.member)
+    expect(await createCase(form())).toMatchObject({ missing: [] })
+    expect(h.db.rows('case_files').map((x) => [x.name, x.size_bytes])).toEqual([['spec.pdf', 2097152], ['order.pdf', 2097152]])
+    expect([...h.db.files.keys()].filter((k) => k.includes('/incoming/'))).toEqual([])
   })
   it('a prohibited destination closes the case (match)', async () => {
     as(U.member)
@@ -395,6 +441,14 @@ describe('quotes', () => {
     expect(results.filter((r) => 'error' in r)).toHaveLength(1)
     expect(caseState()).toBe('RouteInProgress')
     expect(audits('approve_quote')).toHaveLength(1)
+  })
+  it('route B: one approval decides both quotes; an alternative route C quote stays open', async () => {
+    const b = [{ ...quote, id: id(1002), item: 'general_setup' }, { ...quote, id: id(1003), item: 'general_shipment', amount: 2500 }]
+    seed('RouteQuote', { quotes: [...b, quote] })
+    as(U.approver)
+    expect(await approveQuote(b[0].id)).toEqual({ ok: true, state: 'RouteInProgress' })
+    expect(h.db.rows('quotes').map((q) => q.status)).toEqual(['approved', 'approved', 'shown'])
+    expect(audits('approve_quote')).toHaveLength(2)
   })
   it('decline closes the case; other org gets not found', async () => {
     as(U.outsider)

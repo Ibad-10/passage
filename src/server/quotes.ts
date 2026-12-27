@@ -1,8 +1,9 @@
 'use server'
 // Quote actions (plan Task 9). No paid work before an approved fixed quote; once approved the
-// price never changes (§1 principle 2). Approve/decline are one DB transaction (decide_quote).
+// price never changes (§1 principle 2). Approve/decline are one DB transaction (decide_quotes).
 import { refresh } from 'next/cache'
 import { can } from '@/domain/permissions'
+import { quoteGroup } from '@/domain/pricing'
 import type { CaseState, Quote, User } from '@/domain/types'
 import { logEvent } from './audit'
 import { caseForAction, isClientUser, nextState, type ActionResult } from './core'
@@ -30,8 +31,12 @@ async function decide(quoteId: string, status: 'approved' | 'declined'): Promise
   if (q.status !== 'shown') return { error: 'This quote is no longer open' }
   const next = nextState(c.state, { type: status === 'approved' ? 'approve' : 'decline' })
   if ('error' in next) return next
-  const { error } = await db().rpc('decide_quote', {
-    p_quote_id: q.id,
+  const open = await db().from('quotes').select('id').eq('case_id', c.id).eq('status', 'shown').in('item', quoteGroup(q.item))
+  if (open.error) throw new Error(`load quotes: ${open.error.message}`)
+  const ids = open.data.map((o: { id: string }) => o.id)
+  const { error } = await db().rpc('decide_quotes', {
+    p_case_id: c.id,
+    p_quote_ids: ids,
     p_user_id: user.id,
     p_status: status,
     p_from: c.state,
@@ -39,7 +44,9 @@ async function decide(quoteId: string, status: 'approved' | 'declined'): Promise
   })
   // Lost the race (double click, second tab): the function rolled back, nothing changed.
   if (error) return { error: 'This quote is no longer open. Reload to see the current state.' }
-  await logEvent({ actorId: user.id, action: status === 'approved' ? 'approve_quote' : 'decline_quote', object: 'quote', objectId: q.id, location: user.location })
+  for (const id of ids) {
+    await logEvent({ actorId: user.id, action: status === 'approved' ? 'approve_quote' : 'decline_quote', object: 'quote', objectId: id, location: user.location })
+  }
   refresh()
   return { ok: true, state: next.to }
 }

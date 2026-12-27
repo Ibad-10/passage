@@ -1,12 +1,12 @@
 // Shared internals for the server actions. 'server-only' and NOT 'use server': nothing here is a
 // public endpoint. Actions in cases.ts, desk.ts and quotes.ts do their own auth before calling in.
 import 'server-only'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { canView } from '@/domain/access'
 import { IllegalTransition, transition, type CaseEvent } from '@/domain/caseMachine'
 import { missingItems, type DraftFile } from '@/domain/completeness'
-import { caseVerdict, verdictFor, type ScreeningHit } from '@/domain/screening'
+import { ScreeningValidationError, caseVerdict, verdictFor, type ScreeningHit } from '@/domain/screening'
 import {
   CLIENT_ROLES,
   type Case,
@@ -31,6 +31,7 @@ export interface CaseRow extends Case {
   ai_result: AiResult | null
   route_note: string | null
   title: string | null
+  goods_kind: GoodsKind | null
   created_at: string
 }
 export interface FileRow extends CaseFile {
@@ -148,6 +149,8 @@ export async function applyTransition(
 const PARTY_TYPES = ['buyer', 'end_user', 'consignee', 'intermediary', 'forwarder', 'agent', 'bank'] as const
 const FILE_TYPES = ['spec', 'bom', 'order', 'euc', 'licence', 'other'] as const
 const SENSITIVITIES = ['unclassified', 'official_sensitive', 'controlled_technology', 'secret'] as const
+const GOODS_KINDS = ['goods', 'software', 'technology', 'goods_software'] as const
+export type GoodsKind = (typeof GOODS_KINDS)[number]
 const country = z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'country must be a 2-letter ISO code')
 const optional = <T extends z.ZodType>(s: T) =>
   z.preprocess((v) => (v == null || (typeof v === 'string' && v.trim() === '') ? undefined : v), s.optional())
@@ -158,7 +161,17 @@ const IntakeSchema = z.object({
   deadline: optional(z.iso.date('deadline must be a date (YYYY-MM-DD)')),
   product_name: optional(z.string().trim().max(200, 'product name over 200 characters')),
   quantity: optional(z.string().trim().max(40, 'quantity over 40 characters')),
-  parties: z.array(z.object({ type: z.enum(PARTY_TYPES), name: z.string().trim().min(1).max(300), country })),
+  goods_kind: optional(z.enum(GOODS_KINDS)),
+  parties: z.array(
+    z
+      .object({
+        type: z.enum(PARTY_TYPES),
+        name: z.string().trim().min(1).max(300),
+        country,
+        reg_no: optional(z.string().trim().max(100, 'registration number over 100 characters')),
+      })
+      .transform(({ reg_no, ...p }) => ({ ...p, identifiers: reg_no ? { reg_no } : {} })),
+  ),
   files: z.array(z.object({ type: z.enum(FILE_TYPES), sensitivity: z.enum(SENSITIVITIES) })),
 })
 
@@ -167,32 +180,61 @@ export interface Intake {
   end_use?: string
   deadline?: string
   title?: string // "<quantity> × <product_name>", or just the product name
-  parties: { type: Party['type']; name: string; country: string }[]
+  goods_kind?: GoodsKind
+  parties: { type: Party['type']; name: string; country: string; identifiers: { reg_no?: string } }[]
   files: (DraftFile & { bytes: Buffer; mime: string })[]
 }
 
 const strings = (form: FormData, key: string) => form.getAll(key).map((v) => (typeof v === 'string' ? v : ''))
 
+// A server action body is capped at 1 MB by Next and about 4.5 MB by Vercel, so browsers put files in
+// the bucket through a signed URL first and submit the path. The folder is per user, so a submitted
+// path can only ever name the caller's own upload.
+const stagingFolder = (user: User) => `${user.org_id}/incoming/${user.id}/`
+
+export async function signUpload(user: User): Promise<{ path: string; url: string }> {
+  const { data, error } = await db().storage.from(CASE_FILES_BUCKET).createSignedUploadUrl(`${stagingFolder(user)}${randomUUID()}`)
+  if (error) throw new Error(`sign upload: ${error.message}`)
+  return { path: data.path, url: data.signedUrl }
+}
+
+// Reads a staged upload back and removes it: size and hash are then checked on the real bytes, and
+// storeFiles writes the file to the case folder. Null when it is missing or not the caller's.
+async function takeUpload(user: User, path: string, name: string): Promise<File | null> {
+  const folder = stagingFolder(user)
+  if (!path.startsWith(folder) || !UUID.test(path.slice(folder.length))) return null
+  const bucket = db().storage.from(CASE_FILES_BUCKET)
+  const { data, error } = await bucket.download(path)
+  if (error || !data) return null
+  await bucket.remove([path])
+  return new File([data], name || 'file', { type: data.type })
+}
+
 // Form contract (every input has a name so a bot can fill it):
-//   destination, end_use, deadline, product_name, quantity
-//   parties: repeated party_type / party_name / party_country (rows with an empty name are skipped)
-//   files:   repeated file / file_type / file_sensitivity (an empty file input is skipped),
+//   destination, end_use, deadline, product_name, quantity, goods_kind
+//   parties: repeated party_type / party_name / party_country / party_reg_no (rows with an empty name are skipped)
+//   files:   repeated file / file_type / file_sensitivity (an empty file input is skipped);
+//            `file` is the file itself, or a path from prepareUploads together with file_name,
 //            and/or the wizard's fixed slots file_spec|file_bom|file_order with sensitivity_<type>
-export async function parseIntake(form: FormData): Promise<{ intake: Intake } | { errors: string[] }> {
+export async function parseIntake(form: FormData, user: User): Promise<{ intake: Intake } | { errors: string[] }> {
   const pTypes = strings(form, 'party_type')
   const pNames = strings(form, 'party_name')
   const pCountries = strings(form, 'party_country')
+  const pRegNos = strings(form, 'party_reg_no')
   const parties = pNames
-    .map((name, i) => ({ type: pTypes[i], name, country: pCountries[i] }))
+    .map((name, i) => ({ type: pTypes[i], name, country: pCountries[i], reg_no: pRegNos[i] }))
     .filter((p) => p.name.trim())
 
   const fTypes = strings(form, 'file_type')
   const fSens = strings(form, 'file_sensitivity')
+  const fNames = strings(form, 'file_name')
+  const sent = await Promise.all(form.getAll('file').map((f, i) => (typeof f === 'string' && f ? takeUpload(user, f, fNames[i]) : f)))
+  if (sent.includes(null)) return { errors: ['An uploaded file did not arrive. Submit again to resend it.'] }
   const slots = (['spec', 'bom', 'order'] as const).flatMap((t) =>
     form.getAll(`file_${t}`).map((f) => ({ f, type: t as string, sensitivity: String(form.get(`sensitivity_${t}`) ?? '') })),
   )
-  const uploads = [...form.getAll('file').map((f, i) => ({ f, type: fTypes[i], sensitivity: fSens[i] })), ...slots]
-    .filter((u): u is { f: File; type: string; sensitivity: string } => typeof u.f !== 'string' && !!u.f.name)
+  const uploads = [...sent.map((f, i) => ({ f, type: fTypes[i], sensitivity: fSens[i] })), ...slots]
+    .filter((u): u is { f: File; type: string; sensitivity: string } => !!u.f && typeof u.f !== 'string' && !!u.f.name)
 
   const parsed = IntakeSchema.safeParse({
     destination: form.get('destination'),
@@ -200,6 +242,7 @@ export async function parseIntake(form: FormData): Promise<{ intake: Intake } | 
     deadline: form.get('deadline'),
     product_name: form.get('product_name'),
     quantity: form.get('quantity'),
+    goods_kind: form.get('goods_kind'),
     parties,
     files: uploads.map((u) => ({ type: u.type, sensitivity: u.sensitivity })),
   })
@@ -302,7 +345,14 @@ export async function runScreening(user: User, c: CaseRow): Promise<ActionResult
     const base = { case_id: c.id, lists_checked: screeningCfg.listsChecked, list_versions: versions }
     rows = await Promise.all(
       parties.map(async (p) => {
-        const hits = await provider.search({ name: p.name, country: p.country })
+        let hits: ScreeningHit[]
+        try {
+          hits = await provider.search({ name: p.name, country: p.country })
+        } catch (e) {
+          // A real name the provider cannot compare (e.g. Chinese script) goes to a person, never to 'clear'.
+          if (!(e instanceof ScreeningValidationError) || !p.name?.trim()) throw e
+          return { ...base, party_id: p.id, result: 'possible' as const, reasons: ['Name cannot be compared automatically: screen it by hand'], hits: [] }
+        }
         const v = verdictFor(p, hits, destination, screeningCfg)
         return { ...base, party_id: p.id, result: v.verdict, reasons: v.reasons, hits: hits.slice(0, 5) }
       }),

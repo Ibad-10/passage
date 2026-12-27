@@ -10,7 +10,7 @@ import { ClaimButton } from './claim-button'
 
 export default async function DeskPage() {
   const user = await getCurrentUser()
-  if (!user) redirect('/sign-in')
+  if (!user) redirect('/')
   if (isClientUser(user)) redirect('/cases')
   const queue = await deskQueue()
   const mine = queue.filter((q) => q.assignedToMe)
