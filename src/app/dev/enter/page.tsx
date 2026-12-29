@@ -1,29 +1,27 @@
 // Developer entry with an access token (for automated agents that cannot do SSO). Available in every
-// environment; disabled when DEV_ACCESS_TOKEN is unset or short (the action rejects every attempt).
+// environment; a 404 when DEV_ACCESS_TOKEN is unset or short. Users are listed only after a correct token.
 import { Suspense } from 'react'
+import { notFound } from 'next/navigation'
 import { connection } from 'next/server'
-import { db } from '@/server/db'
+import { devEntryEnabled } from '@/server/devSession'
 import { EnterForm } from './EnterForm'
 
 export default function DevEnterPage() {
   return (
-    <main>
-      <h1>Developer entry</h1>
-      <p>Enter the developer access token and pick a seeded user. Every attempt is written to the audit log.</p>
-      <Suspense fallback={<p>Loading users…</p>}>
-        <Users />
-      </Suspense>
-    </main>
+    <Suspense fallback={null}>
+      <Entry />
+    </Suspense>
   )
 }
 
-async function Users() {
-  await connection()
-  const [users, orgs] = await Promise.all([
-    db().from('users').select('id, name, role, org_id').order('role').order('name'),
-    db().from('organisations').select('id, name'),
-  ])
-  if (users.error) throw new Error(`load users: ${users.error.message}`)
-  const orgName = (id: string | null) => orgs.data?.find((o) => o.id === id)?.name ?? 'no client organisation'
-  return <EnterForm users={(users.data ?? []).map((u) => ({ id: u.id, label: `${u.name} (${u.role}, ${orgName(u.org_id)})` }))} />
+async function Entry() {
+  await connection() // read the token setting at request time
+  if (!devEntryEnabled()) notFound()
+  return (
+    <main>
+      <h1>Developer entry</h1>
+      <p>Enter the developer access token, then pick a seeded user. Every failed attempt and sign-in is written to the audit log.</p>
+      <EnterForm />
+    </main>
+  )
 }
