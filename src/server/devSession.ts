@@ -13,6 +13,8 @@ function devToken(): string | null {
   return t && t.length >= MIN_TOKEN_LENGTH ? t : null
 }
 
+export const devEntryEnabled = () => devToken() !== null
+
 const sha256 = (s: string) => createHash('sha256').update(s).digest()
 const hmac = (key: string, payload: string) => createHmac('sha256', key).update(payload).digest()
 
