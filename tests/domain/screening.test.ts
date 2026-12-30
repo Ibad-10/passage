@@ -104,6 +104,10 @@ describe('verdictFor (§5.3)', () => {
     expect(verdictFor(party({ type: 'forwarder', country: 'KZ' }), [], 'UA', cfg).verdict).toBe('red_flag')
     expect(verdictFor(party({ type: 'buyer', country: 'KZ' }), [], 'UA', cfg).verdict).toBe('clear')
   })
+  it('any party in a prohibited country is never clear', () => {
+    expect(verdictFor(party({ country: 'ru' }), [], 'UA', cfg)).toEqual({ verdict: 'red_flag', reasons: ['buyer in prohibited country RU'] })
+    expect(verdictFor(party({ type: 'forwarder', country: 'BY' }), [], 'UA', cfg).verdict).toBe('red_flag')
+  })
   it('precedence: match > possible > red_flag', () => {
     expect(verdictFor(party(), [{ score: 0.9 }], 'RU', cfg).verdict).toBe('match')
     expect(verdictFor(party({ type: 'intermediary', country: 'KZ' }), [{ score: 0.9 }], 'UA', cfg).verdict).toBe('possible')

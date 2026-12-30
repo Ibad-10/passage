@@ -52,6 +52,11 @@ export async function userById(id: string): Promise<User | null> {
   return (data as User | null) ?? null
 }
 
+// True when Clerk knows the visitor, even if getCurrentUser finds no `users` row for them.
+export async function hasClerkSession(): Promise<boolean> {
+  return !!(await auth()).userId
+}
+
 export async function getCurrentUser(): Promise<User | null> {
   const devUserId = await devSessionUserId()
   if (devUserId) {

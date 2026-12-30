@@ -6,6 +6,7 @@ import type { CaseState, Route } from '@/domain/types'
 import type { AiResult } from '@/providers/ai'
 import { Button } from '@/components/ui/button'
 import { ClassificationList, RouteSelector, SanctionsReviewCard, type MatchStatus } from '@/components/passage/officer'
+import { answerQuestion } from '@/server/cases'
 import { askClient, decideMatch, proposeClearMatch, runAiFirstPass, saveClassification, signRoute } from '@/server/desk'
 
 type Flag = {
@@ -17,7 +18,7 @@ type Flag = {
   proposedReason: string | null
   partyRole: string
   party: { name: string; country: string; regNo: string; address: string; source: string }
-  entry: { list: string; name: string; country: string; regNo: string; regime: string; score: number }
+  entry: { list: string; name: string; country: string; regNo: string; regime: string; score: number | null }
 }
 
 const box = 'rounded-lg border border-border bg-surface'
@@ -29,6 +30,8 @@ export function DeskWorkspace(p: {
   state: CaseState
   viewer: { role: string; canProposeClear: boolean; canDecideMatch: boolean; canClassify: boolean; canSign: boolean; canAskClient: boolean }
   flagged: Flag[]
+  noFlagsText: string
+  questions: { id: string; text: string; answer: string | null; fromClient: boolean }[]
   ai: AiResult | null
   aiStatus: 'done' | 'failed' | null
   classification: { listEntries: string[]; reasoning: string; signed: boolean } | null
@@ -63,7 +66,7 @@ export function DeskWorkspace(p: {
       {p.flagged.length === 0 ? (
         <section className={`${box} px-6 py-5`}>
           <h2 className="m-0 mb-1 font-mono text-[11px] tracking-[0.14em] text-muted-foreground">1 · SANCTIONS</h2>
-          <p className="m-0">All parties and the destination screened clear.</p>
+          <p className="m-0">{p.noFlagsText}</p>
         </section>
       ) : (
         p.flagged.map((f) => {
@@ -95,6 +98,42 @@ export function DeskWorkspace(p: {
             />
           )
         })
+      )}
+
+      {p.questions.length > 0 && (
+        <section className={box}>
+          <h2 className={h2}>QUESTIONS + ANSWERS</h2>
+          <ul className="m-0 list-none p-0">
+            {p.questions.map((q) => (
+              <li key={q.id} className="border-t border-border px-6 py-4 first:border-t-0">
+                <div className="text-xs text-dim">{q.fromClient ? 'Client asked' : 'We asked the client'}</div>
+                <p className="m-0 font-medium">{q.text}</p>
+                {q.answer != null ? (
+                  <p className="mt-1 mb-0 whitespace-pre-wrap">{q.answer}</p>
+                ) : q.fromClient ? (
+                  <form
+                    className="mt-3 flex flex-wrap items-end gap-3"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const fd = new FormData(e.currentTarget)
+                      run(() => answerQuestion(q.id, fd), 'Reply sent to the client')
+                    }}
+                  >
+                    <label htmlFor={`reply-${q.id}`} className="flex flex-[1_1_280px] flex-col gap-1.5 text-xs text-muted-foreground">
+                      Your reply
+                      <textarea id={`reply-${q.id}`} name="answer" required rows={2} maxLength={4000} className={field} />
+                    </label>
+                    <Button type="submit" variant="outline" disabled={pending}>
+                      Send reply
+                    </Button>
+                  </form>
+                ) : (
+                  <p className="mt-1 mb-0 text-dim">Waiting for the client.</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {/* 2 · Classification */}

@@ -3,9 +3,10 @@ import { redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { AppHeader, CLIENT_NAV, type NavItem } from '@/components/passage/app-header'
 import { UserMenu } from './user-menu'
-import { getCurrentUser } from '@/server/session'
+import { getCurrentUser, hasClerkSession } from '@/server/session'
 import { isClientUser, loadOrg } from '@/server/core'
 import { ROLE_LABEL } from '@/components/passage/labels'
+import { NoAccount } from '@/components/passage/no-account'
 
 const DESK_NAV: NavItem[] = [
   { label: 'Queue', href: '/desk' },
@@ -24,7 +25,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 async function Shell({ children }: { children: React.ReactNode }) {
   await connection() // request-time render: session checks use the clock
   const user = await getCurrentUser()
-  if (!user) redirect('/sign-in')
+  if (!user) {
+    if (await hasClerkSession()) return <NoAccount />
+    redirect('/sign-in')
+  }
   const client = isClientUser(user)
   const orgName = client && user.org_id ? (await loadOrg(user.org_id)).name : 'Passage desk'
 

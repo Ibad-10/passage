@@ -1,8 +1,9 @@
 'use server'
 // Quote actions (plan Task 9). No paid work before an approved fixed quote; once approved the
-// price never changes (§1 principle 2). Approve/decline are one DB transaction (decide_quote).
+// price never changes (§1 principle 2). Approve/decline are one DB transaction (decide_quotes).
 import { refresh } from 'next/cache'
 import { can } from '@/domain/permissions'
+import { quoteGroup } from '@/domain/pricing'
 import type { CaseState, Quote, User } from '@/domain/types'
 import { logEvent } from './audit'
 import { caseForAction, isClientUser, nextState, type ActionResult } from './core'
@@ -30,16 +31,24 @@ async function decide(quoteId: string, status: 'approved' | 'declined'): Promise
   if (q.status !== 'shown') return { error: 'This quote is no longer open' }
   const next = nextState(c.state, { type: status === 'approved' ? 'approve' : 'decline' })
   if ('error' in next) return next
-  const { error } = await db().rpc('decide_quote', {
-    p_quote_id: q.id,
+  const open = await db().from('quotes').select('id').eq('case_id', c.id).eq('status', 'shown').in('item', quoteGroup(q.item))
+  if (open.error) throw new Error(`load quotes: ${open.error.message}`)
+  const ids = open.data.map((o: { id: string }) => o.id)
+  const { error } = await db().rpc('decide_quotes', {
+    p_case_id: c.id,
+    p_quote_ids: ids,
     p_user_id: user.id,
     p_status: status,
     p_from: c.state,
     p_to: next.to,
   })
-  // Lost the race (double click, second tab): the function rolled back, nothing changed.
+  // P0001 is the function's own `raise exception`: lost the race (double click, second tab), rolled back, nothing changed.
+  // Anything else (e.g. migration 0004 not applied) is a fault, and reloading would not help the client.
+  if (error && error.code !== 'P0001') throw new Error(`decide quotes: ${error.message}`)
   if (error) return { error: 'This quote is no longer open. Reload to see the current state.' }
-  await logEvent({ actorId: user.id, action: status === 'approved' ? 'approve_quote' : 'decline_quote', object: 'quote', objectId: q.id, location: user.location })
+  for (const id of ids) {
+    await logEvent({ actorId: user.id, action: status === 'approved' ? 'approve_quote' : 'decline_quote', object: 'quote', objectId: id, location: user.location })
+  }
   refresh()
   return { ok: true, state: next.to }
 }

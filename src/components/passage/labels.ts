@@ -73,5 +73,11 @@ export const SENSITIVITY_LABEL: Record<Sensitivity | DataCeiling, string> = {
   controlled_technology: 'CONTROLLED TECH',
 }
 
+/** The second half of a route B price; '' when there is no per-shipment quote. */
+export function shipmentFee(quotes: { item: string; amount: number }[]): string {
+  const q = quotes.find((x) => x.item === 'general_shipment')
+  return q ? (q.amount ? ` + ${gbp(q.amount)} per shipment` : ', shipments included') : ''
+}
+
 export const gbp = (pence: number) =>
   new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(pence / 100)

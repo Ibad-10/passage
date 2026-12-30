@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { motion } from 'motion/react'
 import { Check } from 'lucide-react'
+import { toast } from 'sonner'
 import type { Quote } from '@/domain/types'
 import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
@@ -16,6 +17,8 @@ export const GUARANTEE_TEXT =
 
 export interface QuoteCardProps {
   quote: Pick<Quote, 'amount' | 'status'>
+  /** Added to the price wherever it is shown, e.g. " + £25 per shipment". */
+  priceExtra?: string
   /** Mono line above the title, e.g. "CTS-0142 · ROUTE C · SIGNED BY R. DOYLE, 31 OCT". */
   eyebrow: string
   title: string
@@ -28,6 +31,7 @@ export interface QuoteCardProps {
   /** Success copy, e.g. "We've sent the end-user certificate request to Kalyna Systems TOV." */
   afterApproval: string
   backHref: string
+  /** Throw to report a failure: the message is shown and the quote stays open. */
   onApprove: () => void | Promise<void>
   onAsk?: (question: string) => void | Promise<void>
 }
@@ -40,7 +44,7 @@ export function QuoteCard(p: QuoteCardProps) {
   const [question, setQuestion] = useState('')
   const [approvedLocal, setApprovedLocal] = useState(false)
   const [pending, startTransition] = useTransition()
-  const price = gbp(p.quote.amount)
+  const price = `${gbp(p.quote.amount)}${p.priceExtra ?? ''}`
   const approved = approvedLocal || p.quote.status === 'approved'
 
   if (approved)
@@ -88,7 +92,8 @@ export function QuoteCard(p: QuoteCardProps) {
       <Rise delay={0.08} className="flex flex-wrap rounded-lg border border-border-strong bg-surface">
         <div className="flex-[1_1_340px] border-b border-border p-[clamp(20px,3vw,32px)] md:border-r md:border-b-0">
           <div className={mono}>FIXED FEE</div>
-          <div className="mt-1.5 mb-0.5 text-[clamp(44px,6vw,64px)] font-semibold tracking-[-0.04em]">{price}</div>
+          <div className="mt-1.5 mb-0.5 text-[clamp(44px,6vw,64px)] font-semibold tracking-[-0.04em]">{gbp(p.quote.amount)}</div>
+          {p.priceExtra && <div className="text-lg font-semibold">{p.priceExtra.replace(/^[\s,]+/, '')}</div>}
           <div className="text-muted-foreground">{p.priceNote}</div>
           <ul className="m-0 mt-6 flex list-none flex-col gap-2.5 p-0">
             {p.scope.map((s) => (
@@ -138,8 +143,12 @@ export function QuoteCard(p: QuoteCardProps) {
               disabled={!ack || pending}
               onClick={() =>
                 startTransition(async () => {
-                  await p.onApprove()
-                  setApprovedLocal(true)
+                  try {
+                    await p.onApprove()
+                    setApprovedLocal(true)
+                  } catch (e) {
+                    toast.error(e instanceof Error ? e.message : 'The quote could not be approved. Try again.')
+                  }
                 })
               }
               className="shine min-h-12 rounded-[6px] px-6 text-[15px] font-semibold text-primary-foreground transition-transform hover:-translate-y-px disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:translate-y-0"

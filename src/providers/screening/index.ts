@@ -6,6 +6,9 @@ import { openSanctionsProvider } from './opensanctions'
 export const screeningCfg: ScreeningConfig = screeningConfig
 
 export function getScreeningProvider(): ScreeningProvider {
+  if (process.env.SCREENING_PROVIDER !== 'opensanctions') return fixtureProvider
   const key = process.env.OPENSANCTIONS_API_KEY
-  return process.env.SCREENING_PROVIDER === 'opensanctions' && key ? openSanctionsProvider(key) : fixtureProvider
+  // Never fall back to the fictional list: real listed parties would screen clear.
+  if (!key) throw new Error('OpenSanctions is not configured')
+  return openSanctionsProvider(key)
 }

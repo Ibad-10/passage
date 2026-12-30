@@ -4,7 +4,7 @@
 import { refresh } from 'next/cache'
 import { missingItems } from '@/domain/completeness'
 import { can } from '@/domain/permissions'
-import { CLIENT_ROLES, type CaseState, type Sensitivity } from '@/domain/types'
+import { CLIENT_ROLES, type CaseState, type Sensitivity, type User } from '@/domain/types'
 import { logEvent } from './audit'
 import {
   INTERNAL_ROLES,
@@ -12,6 +12,7 @@ import {
   applyTransition,
   caseForAction,
   caseProblems,
+  clearStaleUploads,
   isClientUser,
   latestScreening,
   loadCase,
@@ -19,6 +20,7 @@ import {
   loadOrg,
   parseIntake,
   runScreening,
+  signUpload,
   splitProblems,
   storeFiles,
   type ActionResult,
@@ -57,18 +59,41 @@ async function submit(user: Parameters<typeof runScreening>[0], c: CaseRow, miss
   return { state: (await loadCase(c.id))!.state }
 }
 
+async function openCaseError(user: User): Promise<string | null> {
+  if (!can(user.role, 'open_case') || !user.org_id) return 'Your role cannot open cases'
+  const org = await loadOrg(user.org_id)
+  return org.onboarding_status !== 'authorised' || org.sanctions_status === 'blocked' ? 'Your organisation is not authorised to open cases' : null
+}
+
+// Signed upload URLs for createCase, one per file, in order. Files that would be refused anyway
+// (SECRET above all) get no URL, so they never leave the browser.
+export async function prepareUploads(
+  files: { name: string; size: number; sensitivity: string }[],
+): Promise<{ uploads: { path: string; url: string }[] } | { errors: string[] }> {
+  const user = await getCurrentUser()
+  if (!user) return { errors: ['Not signed in'] }
+  const denied = await openCaseError(user)
+  if (denied) return { errors: [denied] }
+  if (!Array.isArray(files) || files.length > 20) return { errors: ['Attach up to 20 files'] }
+  const { fileErrors } = splitProblems(
+    missingItems({ files: files.map((f, i) => ({ name: f.name, type: '', sizeBytes: f.size, sensitivity: f.sensitivity, hash: String(i) })), parties: [] }),
+  )
+  if (fileErrors.length) return { errors: fileErrors }
+  await clearStaleUploads(user)
+  const uploads = await Promise.all(files.map(() => signUpload(user)))
+  await logEvent({ actorId: user.id, action: 'prepare_uploads', object: 'org', objectId: user.org_id!, location: user.location })
+  return { uploads }
+}
+
 export async function createCase(
   form: FormData,
 ): Promise<{ caseId: string; state: CaseState; missing: string[]; warning?: string } | { errors: string[] }> {
   const user = await getCurrentUser()
   if (!user) return { errors: ['Not signed in'] }
-  if (!can(user.role, 'open_case') || !user.org_id) return { errors: ['Your role cannot open cases'] }
-  const org = await loadOrg(user.org_id)
-  if (org.onboarding_status !== 'authorised' || org.sanctions_status === 'blocked') {
-    return { errors: ['Your organisation is not authorised to open cases'] }
-  }
+  const denied = await openCaseError(user)
+  if (denied) return { errors: [denied] }
 
-  const parsed = await parseIntake(form)
+  const parsed = await parseIntake(form, user)
   if ('errors' in parsed) return parsed
   const { intake } = parsed
   const { fileErrors, missing } = splitProblems(
@@ -87,6 +112,7 @@ export async function createCase(
       destination: intake.destination ?? null,
       end_use: intake.end_use ?? null,
       deadline: intake.deadline ?? null,
+      goods_kind: intake.goods_kind ?? null,
       sensitivity: highestSensitivity(intake.files),
       state: 'Draft',
     })
@@ -117,7 +143,7 @@ export async function addFiles(
   }
   if (CLOSED.includes(c.state)) return { error: `Not allowed while the case is ${c.state}` }
 
-  const parsed = await parseIntake(form)
+  const parsed = await parseIntake(form, user)
   if ('errors' in parsed) return { error: parsed.errors.join('; ') }
   const { intake } = parsed
   if (!intake.files.length) return { error: 'No files selected' }
@@ -140,6 +166,7 @@ export async function addFiles(
     if (intake.destination) patch.destination = intake.destination
     if (intake.end_use) patch.end_use = intake.end_use
     if (intake.deadline) patch.deadline = intake.deadline
+    if (intake.goods_kind) patch.goods_kind = intake.goods_kind
     const newParties = await insertParties(intake.parties)
     if (newParties.length) patch.party_ids = [...c.party_ids, ...newParties]
   }

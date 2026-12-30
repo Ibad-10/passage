@@ -36,5 +36,13 @@ export function timelineFor(state: CaseState, activeSub?: string): TimelineStep[
   }))
 }
 
+// What the desk says when no screening result is flagged. "Clear" needs results the viewer may see.
+export const noFlagsText = (canSeeSanctions: boolean, resultCount: number): string =>
+  !canSeeSanctions
+    ? 'You cannot view sanctions results.'
+    : resultCount
+      ? 'All parties and the destination screened clear.'
+      : 'Not screened yet.'
+
 export const verdictStatus = (r: { result: string; decision: string | null; proposed_by?: string | null }): ScreeningStatus =>
   r.decision === 'cleared' ? 'clear' : r.decision === 'confirmed' ? 'match' : r.result === 'clear' ? 'clear' : r.proposed_by ? 'review' : (r.result as ScreeningStatus)

@@ -3,26 +3,41 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { NewShipmentWizard, WIZARD_FIELDS, type WizardFileType } from '@/components/passage/new-shipment-wizard'
-import { createCase } from '@/server/cases'
+import { createCase, prepareUploads } from '@/server/cases'
 
 const TYPES: WizardFileType[] = ['spec', 'bom', 'order']
 
-// The wizard names files per type (file_spec, sensitivity_spec…). The server also accepts the
-// generic repeated contract (file / file_type / file_sensitivity), so send that too.
-function toIntake(fd: FormData): FormData {
+// The wizard names files per type (file_spec, sensitivity_spec…). Files go straight to the private
+// bucket (a server action body is capped at 1 MB) and the form carries their paths in the generic
+// repeated contract (file / file_name / file_type / file_sensitivity).
+async function toIntake(fd: FormData): Promise<FormData | { errors: string[] }> {
   const out = new FormData()
   for (const [k, v] of fd.entries()) {
     if (TYPES.some((t) => k === WIZARD_FIELDS.file(t) || k === WIZARD_FIELDS.sensitivity(t))) continue
     out.append(k, v)
   }
-  for (const t of TYPES) {
-    const f = fd.get(WIZARD_FIELDS.file(t))
-    if (f instanceof File && f.name) {
-      out.append('file', f)
-      out.append('file_type', t)
-      out.append('file_sensitivity', String(fd.get(WIZARD_FIELDS.sensitivity(t)) ?? 'unclassified'))
-    }
-  }
+  const files = TYPES.flatMap((type) => {
+    const file = fd.get(WIZARD_FIELDS.file(type))
+    return file instanceof File && file.name ? [{ file, type, sensitivity: String(fd.get(WIZARD_FIELDS.sensitivity(type)) ?? 'unclassified') }] : []
+  })
+  const prepared = await prepareUploads(files.map(({ file, sensitivity }) => ({ name: file.name, size: file.size, sensitivity })))
+  if ('errors' in prepared) return prepared
+  await Promise.all(
+    files.map(async ({ file }, i) => {
+      const res = await fetch(prepared.uploads[i].url, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        body: file,
+      })
+      if (!res.ok) throw new Error(`upload failed for ${file.name}: ${res.status}`)
+    }),
+  )
+  files.forEach(({ file, type, sensitivity }, i) => {
+    out.append('file', prepared.uploads[i].path)
+    out.append('file_name', file.name)
+    out.append('file_type', type)
+    out.append('file_sensitivity', sensitivity)
+  })
   return out
 }
 
@@ -45,12 +60,20 @@ export function NewCaseForm() {
       <NewShipmentWizard
         onSubmit={async (fd) => {
           setErrors([])
-          const res = await createCase(toIntake(fd))
-          if ('errors' in res) {
-            setErrors(res.errors)
+          const fail = (messages: string[]) => {
+            setErrors(messages)
             window.scrollTo({ top: 0, behavior: 'smooth' })
-            return
           }
+          let res: Awaited<ReturnType<typeof createCase>>
+          try {
+            const intake = await toIntake(fd)
+            if ('errors' in intake) return fail(intake.errors)
+            res = await createCase(intake)
+          } catch (e) {
+            console.error(e)
+            return fail(['Something went wrong while sending it. Your details are still here: check Shipments in case it arrived, then try again.'])
+          }
+          if ('errors' in res) return fail(res.errors)
           if (res.missing.length) toast.warning('Saved, but some items are missing', { description: res.missing.join(' · ') })
           else toast.success('Submitted for screening')
           if (res.warning) toast.warning(res.warning)
