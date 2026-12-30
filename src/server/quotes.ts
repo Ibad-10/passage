@@ -42,7 +42,9 @@ async function decide(quoteId: string, status: 'approved' | 'declined'): Promise
     p_from: c.state,
     p_to: next.to,
   })
-  // Lost the race (double click, second tab): the function rolled back, nothing changed.
+  // P0001 is the function's own `raise exception`: lost the race (double click, second tab), rolled back, nothing changed.
+  // Anything else (e.g. migration 0004 not applied) is a fault, and reloading would not help the client.
+  if (error && error.code !== 'P0001') throw new Error(`decide quotes: ${error.message}`)
   if (error) return { error: 'This quote is no longer open. Reload to see the current state.' }
   for (const id of ids) {
     await logEvent({ actorId: user.id, action: status === 'approved' ? 'approve_quote' : 'decline_quote', object: 'quote', objectId: id, location: user.location })

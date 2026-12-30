@@ -41,7 +41,7 @@ export default async function DeskCasePage({ params }: { params: Promise<{ id: s
           country: '—',
           regNo: '—',
           regime: r.reasons?.join('; ') || '—',
-          score: hit?.score ?? 1,
+          score: hit?.score ?? null, // no hit: a rule or a manual check, so there is no name score to show
         },
       }
     })

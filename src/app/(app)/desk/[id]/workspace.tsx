@@ -18,7 +18,7 @@ type Flag = {
   proposedReason: string | null
   partyRole: string
   party: { name: string; country: string; regNo: string; address: string; source: string }
-  entry: { list: string; name: string; country: string; regNo: string; regime: string; score: number }
+  entry: { list: string; name: string; country: string; regNo: string; regime: string; score: number | null }
 }
 
 const box = 'rounded-lg border border-border bg-surface'

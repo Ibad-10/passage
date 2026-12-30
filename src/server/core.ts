@@ -198,6 +198,20 @@ export async function signUpload(user: User): Promise<{ path: string; url: strin
   return { path: data.path, url: data.signedUrl }
 }
 
+// A staged file is normally taken within seconds. One older than its signed URL (2 hours) was left by a
+// submission that failed or was abandoned, and may be controlled technology, so it must not stay.
+const STAGED_MAX_AGE_MS = 2 * 60 * 60 * 1000
+
+export async function clearStaleUploads(user: User): Promise<void> {
+  const bucket = db().storage.from(CASE_FILES_BUCKET)
+  const folder = stagingFolder(user)
+  const { data, error } = await bucket.list(folder.slice(0, -1), { limit: 1000 })
+  const stale = (data ?? []).filter((f) => f.created_at && Date.now() - Date.parse(f.created_at) > STAGED_MAX_AGE_MS)
+  const removed = stale.length ? await bucket.remove(stale.map((f) => folder + f.name)) : null
+  // Housekeeping only: a failure is logged, and does not stop the new upload.
+  if (error || removed?.error) console.error('clear stale uploads:', (error ?? removed?.error)?.message)
+}
+
 // Reads a staged upload back and removes it: size and hash are then checked on the real bytes, and
 // storeFiles writes the file to the case folder. Null when it is missing or not the caller's.
 async function takeUpload(user: User, path: string, name: string): Promise<File | null> {

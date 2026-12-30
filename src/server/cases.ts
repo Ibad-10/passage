@@ -12,6 +12,7 @@ import {
   applyTransition,
   caseForAction,
   caseProblems,
+  clearStaleUploads,
   isClientUser,
   latestScreening,
   loadCase,
@@ -78,7 +79,10 @@ export async function prepareUploads(
     missingItems({ files: files.map((f, i) => ({ name: f.name, type: '', sizeBytes: f.size, sensitivity: f.sensitivity, hash: String(i) })), parties: [] }),
   )
   if (fileErrors.length) return { errors: fileErrors }
-  return { uploads: await Promise.all(files.map(() => signUpload(user))) }
+  await clearStaleUploads(user)
+  const uploads = await Promise.all(files.map(() => signUpload(user)))
+  await logEvent({ actorId: user.id, action: 'prepare_uploads', object: 'org', objectId: user.org_id!, location: user.location })
+  return { uploads }
 }
 
 export async function createCase(

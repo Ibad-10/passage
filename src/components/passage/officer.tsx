@@ -44,7 +44,7 @@ export type MatchStatus = 'open' | 'cleared' | 'confirmed'
 export interface SanctionsReviewCardProps {
   partyRole: string
   party: { name: string; country: string; regNo: string; address: string; source: string }
-  entry: { list: string; name: string; country: string; regNo: string; regime: string; score: number }
+  entry: { list: string; name: string; country: string; regNo: string; regime: string; score: number | null }
   analyst: { name: string; proposal: 'clear' | 'confirm'; note: string }
   status: MatchStatus
   onClear: (reason: string) => void
@@ -94,10 +94,12 @@ export function SanctionsReviewCard(p: SanctionsReviewCardProps) {
               ['Regime', p.entry.regime],
               [
                 'Name score',
-                <span key="s" className="inline-flex items-center gap-2">
-                  <Bar value={p.entry.score} className="bg-primary" />
-                  {p.entry.score.toFixed(2)}
-                </span>,
+                p.entry.score === null ? 'Not compared' : (
+                  <span key="s" className="inline-flex items-center gap-2">
+                    <Bar value={p.entry.score} className="bg-primary" />
+                    {p.entry.score.toFixed(2)}
+                  </span>
+                ),
               ],
             ]}
           />

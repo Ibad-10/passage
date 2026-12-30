@@ -71,9 +71,9 @@ function seed(state: string, extra: Record<string, Record<string, unknown>[]> = 
   h.db.rpcs.decide_quotes = (a, d) => {
     const ids = a.p_quote_ids as string[]
     const qs = d.rows('quotes').filter((x) => ids.includes(x.id as string) && x.case_id === a.p_case_id && x.status === 'shown')
-    if (!qs.length || qs.length !== ids.length) return { message: 'quote is no longer open' }
+    if (!qs.length || qs.length !== ids.length) return { message: 'quote is no longer open', code: 'P0001' }
     const c = d.rows('cases').find((x) => x.id === a.p_case_id && x.state === a.p_from)
-    if (!c) return { message: 'case is no longer awaiting this quote' }
+    if (!c) return { message: 'case is no longer awaiting this quote', code: 'P0001' }
     qs.forEach((q) => Object.assign(q, { status: a.p_status, approved_by: a.p_status === 'approved' ? a.p_user_id : null }))
     c.state = a.p_to
     return null
@@ -215,6 +215,16 @@ describe('createCase', () => {
     expect(await createCase(form())).toMatchObject({ missing: [] })
     expect(h.db.rows('case_files').map((x) => [x.name, x.size_bytes])).toEqual([['spec.pdf', 2097152], ['order.pdf', 2097152]])
     expect([...h.db.files.keys()].filter((k) => k.includes('/incoming/'))).toEqual([])
+  })
+  it('clears the caller\'s abandoned uploads, keeps recent and other people\'s, and audits the request', async () => {
+    const at = (user: User, n: number) => `${ORG}/incoming/${user.id}/${id(n)}`
+    const [old, recent, other] = [at(U.member, 1), at(U.member, 2), at(U.admin, 3)]
+    for (const p of [old, recent, other]) h.db.files.set(p, Buffer.from('x'))
+    for (const p of [old, other]) h.db.fileTimes.set(p, new Date(Date.now() - 3 * 3_600_000).toISOString())
+    as(U.member)
+    expect(await prepareUploads([{ name: 's.pdf', size: 1, sensitivity: 'unclassified' }])).toMatchObject({ uploads: [{}] })
+    expect([...h.db.files.keys()].filter((k) => k.includes('/incoming/'))).toEqual([recent, other])
+    expect(audits('prepare_uploads')).toHaveLength(1)
   })
   it('a prohibited destination closes the case (match)', async () => {
     as(U.member)
@@ -449,6 +459,11 @@ describe('quotes', () => {
     expect(await approveQuote(b[0].id)).toEqual({ ok: true, state: 'RouteInProgress' })
     expect(h.db.rows('quotes').map((q) => q.status)).toEqual(['approved', 'approved', 'shown'])
     expect(audits('approve_quote')).toHaveLength(2)
+  })
+  it('a missing database function is an error, not "no longer open"', async () => {
+    h.db.rpcs.decide_quotes = () => ({ message: 'Could not find the function', code: 'PGRST202' })
+    as(U.approver)
+    await expect(approveQuote(quote.id)).rejects.toThrow('Could not find the function')
   })
   it('decline closes the case; other org gets not found', async () => {
     as(U.outsider)

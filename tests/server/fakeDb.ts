@@ -117,7 +117,8 @@ class Query {
 export class FakeDb {
   tables: Record<string, Row[]> = {}
   files = new Map<string, Buffer>()
-  rpcs: Record<string, (args: Row, db: FakeDb) => { message: string } | null> = {}
+  fileTimes = new Map<string, string>() // upload time, for files a test wants to be old
+  rpcs: Record<string, (args: Row, db: FakeDb) => { message: string; code?: string } | null> = {}
   failInsert?: (table: string, rows: Row[]) => { message: string; code?: string } | null
 
   constructor(seed: Record<string, object[]> = {}) {
@@ -141,6 +142,12 @@ export class FakeDb {
         const b = this.files.get(path)
         return b ? { data: new Blob([new Uint8Array(b)]), error: null } : { data: null, error: { message: 'not found' } }
       },
+      list: async (folder: string) => ({
+        data: [...this.files.keys()]
+          .filter((p) => p.startsWith(`${folder}/`))
+          .map((p) => ({ name: p.slice(folder.length + 1), created_at: this.fileTimes.get(p) ?? new Date().toISOString() })),
+        error: null,
+      }),
       createSignedUploadUrl: async (path: string) => ({ data: { path, signedUrl: `https://storage.test/${path}`, token: 't' }, error: null }),
       remove: async (paths: string[]) => {
         paths.forEach((p) => this.files.delete(p))
